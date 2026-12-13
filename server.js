@@ -1,4 +1,3 @@
-
 import express from "express";
 import cors from "cors";
 import dotenv from "dotenv";
@@ -9,17 +8,20 @@ import { createRequire } from "module";
 dotenv.config();
 const require = createRequire(import.meta.url);
 const pdfParse = require("pdf-parse");
- 
-fs.mkdirSync("uploads", { recursive: true });
- 
+ const uploadDir = process.env.VERCEL
+  ? "/tmp/uploads"
+  : "uploads";
+
+fs.mkdirSync(uploadDir, { recursive: true });
 const app = express();
 app.use(cors({ origin: "*" }));
 app.use(express.json());
 app.use(express.static("public"));
- 
-const upload = multer({
-  dest: "uploads/",
-  limits: { fileSize: 10 * 1024 * 1024 },
+ const upload = multer({
+  dest: uploadDir,
+  limits: {
+    fileSize: 10 * 1024 * 1024
+  },
 });
  
 const GEMINI_KEY = process.env.GEMINI_API_KEY;
@@ -304,7 +306,12 @@ Assistant:`;
     send({ error: error.message });
     res.end();
   }
-});
-const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => console.log(`AI BOT running on http://localhost:${PORT}`));
- 
+});export default app;
+
+if (!process.env.VERCEL) {
+  const PORT = process.env.PORT || 3000;
+
+  app.listen(PORT, "0.0.0.0", () => {
+    console.log(`AI BOT running on http://localhost:${PORT}`);
+  });
+}
