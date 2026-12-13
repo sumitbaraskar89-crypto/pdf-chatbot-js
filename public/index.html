@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI CHATBOT</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <!-- Chat section -->
+  <div class="app">
+    <header>
+      <h1>AI BOT</h1>
+    </header>
+
+    <main id="chat">
+      <div id="welcome">
+        <h2>How can I help you?</h2>
+       
+      </div>
+    </main>
+
+    <form id="form">
+      <label class="upload">
+        📎 PDF
+        <input type="file" id="pdf" accept="application/pdf">
+      </label>
+      <textarea id="input" rows="1" placeholder="Type your question"></textarea>
+      <button id="send">Send</button>
+    </form>
+  </div>
+
+  <!-- PDF preview section -->
+  <aside id="preview" hidden>
+    <iframe id="viewer" title="Uploaded PDF"></iframe>
+  </aside>
+
+  <script src="script.js"></script>
+</body>
+</html>
