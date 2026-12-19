@@ -1,147 +1,180 @@
+const API_BASE = "";
+const chatBox = document.getElementById("chatBox");
+const chatForm = document.getElementById("chatForm");
+const msgInput = document.getElementById("msgInput");
+const pdfInput = document.getElementById("pdfInput");
+const fileChip = document.getElementById("fileChip");
+const fileNameEl = document.getElementById("fileName");
+const removeFileBtn = document.getElementById("removeFileBtn");
+const themeBtn = document.getElementById("themeBtn");
+const newChatBtn = document.getElementById("newChatBtn");
 
-const $ = (id) => document.getElementById(id);
-const chat = $("chat"), form = $("form"), input = $("input"), send = $("send");
- 
-// If opened with Live Server or as a file, send requests to the Node server (3000)
-const isLocal = ["localhost", "127.0.0.1", ""].includes(location.hostname);
-const API = isLocal && location.port !== "3000" ? "http://localhost:3000" : "";
- 
-const colors = { "PDF": "var(--pdf)", "Web Search": "var(--web)", "AI Era": "var(--ai)" };
- 
-// Escape HTML first, then basic markdown
-function format(text) {
-  return text
-    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-    .replace(/```\w*\n?([\s\S]*?)```/g, "<pre>$1</pre>")
-    .replace(/`([^`\n]+)`/g, "<code>$1</code>")
-    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
-}
- 
-function addMessage(type, text) {
-  $("welcome")?.remove();
+let history = [];
+
+function addMsg(role, text) {
   const div = document.createElement("div");
-  div.className = `msg ${type}`;
-  div.textContent = text;
-  chat.appendChild(div);
-  chat.scrollTop = chat.scrollHeight;
+  div.className = role === "user" ? "msg user-msg" : "msg bot-msg";
+  div.textContent = role === "bot" || role === "assistant" ? `🤖 ${text}` : text;
+  chatBox.appendChild(div);
+  chatBox.scrollTop = chatBox.scrollHeight;
   return div;
 }
- 
-async function request(url, options) {
-  let res;
+
+async function clearBackendPdf() {
   try {
-    res = await fetch(API + url, options);
-  } catch {
-    throw new Error("Cannot connect to the server. Is `node server.js` running?");
-  }
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
-  return data;
+    await fetch(`${API_BASE}/clear`, { method: "POST" });
+  } catch {}
 }
- 
-const chatHistory = []; // chat memory (cleared on page refresh)
- 
-async function ask(question) {
-  if (!question || send.disabled) return;
-  addMessage("user", question);
-  input.value = "";
-  input.style.height = "auto";
-  send.disabled = true;
-  const bubble = addMessage("bot typing", "Thinking...");
- 
+
+async function uploadPdf(file) {
+  const formData = new FormData();
+  formData.append("pdf", file);
+
+  const res = await fetch(`${API_BASE}/upload`, {
+    method: "POST",
+    body: formData
+  });
+
+  const text = await res.text();
+  let data = {};
   try {
-    const res = await fetch(API + "/chat", {
+    data = JSON.parse(text);
+  } catch {
+    throw new Error(`Upload failed (${res.status}): ${text}`);
+  }
+
+  if (!res.ok) throw new Error(data.error || `Upload error (${res.status})`);
+  return data.message;
+}
+
+async function handlePdfFile(file) {
+  if (!file) return;
+
+  const isPdf =
+    file.type === "application/pdf" ||
+    file.name.toLowerCase().endsWith(".pdf");
+
+  if (!isPdf) {
+    addMsg("bot", "Please select a valid PDF file.");
+    return;
+  }
+
+  pdfInput.value = "";
+  fileNameEl.textContent = file.name;
+  fileChip.classList.remove("hidden");
+
+  try {
+    await uploadPdf(file);
+  } catch (err) {
+    addMsg("bot", err.message);
+    fileChip.classList.add("hidden");
+  }
+}
+
+pdfInput.addEventListener("change", (e) => {
+  handlePdfFile(e.target.files[0]);
+});
+
+removeFileBtn.addEventListener("click", async () => {
+  pdfInput.value = "";
+  fileChip.classList.add("hidden");
+  await clearBackendPdf();
+});
+
+chatBox.addEventListener("dragover", (e) => {
+  e.preventDefault();
+  chatBox.classList.add("dragover");
+});
+
+chatBox.addEventListener("dragleave", () => {
+  chatBox.classList.remove("dragover");
+});
+
+chatBox.addEventListener("drop", (e) => {
+  e.preventDefault();
+  chatBox.classList.remove("dragover");
+  handlePdfFile(e.dataTransfer.files[0]);
+});
+
+themeBtn.addEventListener("click", () => {
+  document.body.classList.toggle("light");
+  themeBtn.textContent = document.body.classList.contains("light") ? "🌙" : "☀️";
+});
+
+newChatBtn.addEventListener("click", async () => {
+  chatBox.innerHTML = "";
+  history = [];
+  pdfInput.value = "";
+  fileChip.classList.add("hidden");
+  await clearBackendPdf();
+});
+
+chatForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const question = msgInput.value.trim();
+  if (!question) return;
+
+  msgInput.value = "";
+  addMsg("user", question);
+  const botDiv = addMsg("bot", "");
+  botDiv.innerHTML = `🤖 <span class="typing"><span></span><span></span><span></span></span>`;
+
+  try {
+    const res = await fetch(`${API_BASE}/chat`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ question, history: chatHistory.slice(-6) }),
+      body: JSON.stringify({ question, history })
     });
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      throw new Error(data.error || `Request failed (${res.status})`);
+
+    if (!res.ok || !res.body) {
+      const errText = await res.text();
+      botDiv.textContent = `🤖 Error ${res.status}: ${errText || "Server error"}`;
+      return;
     }
- 
-    // Read the reply piece by piece and show it word by word
+
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
-    let buffer = "", answer = "", label = "";
- 
+    let buffer = "";
+    let fullText = "";
+
+    const handleLine = (line) => {
+      const clean = line.trim();
+      if (!clean) return;
+      try {
+        const data = JSON.parse(clean);
+        if (data.error) {
+          botDiv.textContent = `🤖 ${data.error}`;
+          return;
+        }
+        if (data.token) {
+          fullText += data.token;
+          botDiv.textContent = `🤖 ${fullText}`;
+          chatBox.scrollTop = chatBox.scrollHeight;
+        }
+      } catch {}
+    };
+
     while (true) {
-      const { done, value } = await reader.read();
+      const { value, done } = await reader.read();
       if (done) break;
+
       buffer += decoder.decode(value, { stream: true });
       const lines = buffer.split("\n");
-      buffer = lines.pop();
- 
-      for (const line of lines) {
-        const data = JSON.parse(line);
-        if (data.error) throw new Error(data.error);
-        if (data.source) {
-          label = data.source === "AI Era" ? "🤖" : data.source;
-          bubble.style.setProperty("--c", colors[data.source]);
-        }
-        for (const word of data.token?.match(/\S+\s*|\s+/g) || []) {
-          answer += word;
-          bubble.classList.remove("typing");
-          bubble.innerHTML = `<small>${label}</small>${format(answer.trimStart())}`;
-          chat.scrollTop = chat.scrollHeight;
-          await new Promise((r) => setTimeout(r, 30));
-        }
-      }
+      buffer = lines.pop() || "";
+      lines.forEach(handleLine);
     }
-    chatHistory.push({ role: "user", text: question }, { role: "bot", text: answer });
+
+    if (buffer.trim()) handleLine(buffer);
+
+    if (fullText) {
+      history.push({ role: "user", text: question });
+      history.push({ role: "assistant", text: fullText });
+      if (history.length > 6) history = history.slice(-6);
+    } else if (botDiv.textContent.trim() === "🤖") {
+      botDiv.textContent = "🤖 No response.";
+    }
   } catch (err) {
-    bubble.style.setProperty("--c", "var(--pdf)");
-    bubble.textContent = err.message;
-  } finally {
-    bubble.classList.remove("typing");
-    send.disabled = false;
-    chat.scrollTop = chat.scrollHeight;
-    input.focus();
-  }
-}
- 
-form.addEventListener("submit", (e) => {
-  e.preventDefault();
-  ask(input.value.trim());
-});
- 
-input.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
-    e.preventDefault();
-    form.requestSubmit();
+    botDiv.textContent = `🤖 Could not reach server: ${err.message}`;
   }
 });
- 
-input.addEventListener("input", () => {
-  input.style.height = "auto";
-  input.style.height = input.scrollHeight + 2 + "px";
-});
- 
-let pdfUrl;
-$("pdf").addEventListener("change", async (e) => {
-  const file = e.target.files[0];
-  if (!file) return;
- 
-  // Show the PDF on the side
-  if (pdfUrl) URL.revokeObjectURL(pdfUrl);
-  pdfUrl = URL.createObjectURL(file);
-  $("viewer").src = pdfUrl;
-  $("preview").hidden = false;
- 
-  const status = $("status") || {};
-  status.className = "";
-  status.textContent = `Processing ${file.name}...`;
- 
-  const body = new FormData();
-  body.append("pdf", file);
- 
-  try {
-    const data = await request("/upload", { method: "POST", body });
-    status.textContent = `${file.name}: ${data.message}`;
-  } catch (err) {
-    status.className = "error";
-    status.textContent = err.message;
-  }
-  e.target.value = "";
-});
- 
+

@@ -2,39 +2,38 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AI CHATBOT</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AI Era</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-
-  <!-- Chat section -->
   <div class="app">
-    <header>
-      <h1>AI BOT</h1>
+    <header class="top-bar">
+      <div class="brand">
+        <span class="avatar">🤖</span>
+        <span class="status">AI BOT</span>
+      </div>
+      <div class="actions">
+        <button id="themeBtn" class="icon-btn" title="Toggle theme">☀️</button>
+        <button id="newChatBtn" class="text-btn">New Chat</button>
+      </div>
     </header>
 
-    <main id="chat">
-      <div id="welcome">
-        <h2>How can I help you?</h2>
-       
+    <main id="chatBox" class="chat-box"></main>
+
+    <footer class="input-area">
+      <div id="fileChip" class="file-chip hidden">
+        <span id="fileName"></span>
+        <button id="removeFileBtn" type="button">×</button>
       </div>
-    </main>
-
-    <form id="form">
-      <label class="upload">
-        📎 PDF
-        <input type="file" id="pdf" accept="application/pdf">
-      </label>
-      <textarea id="input" rows="1" placeholder="Type your question"></textarea>
-      <button id="send">Send</button>
-    </form>
+      <form id="chatForm" class="prompt-bar">
+        <label for="pdfInput" class="attach-btn" title="Upload PDF">📤</label>
+        <input id="pdfInput" type="file" accept="application/pdf" hidden>
+        <input id="msgInput" type="text" placeholder="Type your question..." autocomplete="off">
+        <button id="sendBtn" type="submit" class="send-btn" title="Send">➤</button>
+      </form>
+    </footer>
   </div>
-
-  <!-- PDF preview section -->
-  <aside id="preview" hidden>
-    <iframe id="viewer" title="Uploaded PDF"></iframe>
-  </aside>
 
   <script src="script.js"></script>
 </body>

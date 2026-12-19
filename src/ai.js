@@ -1,111 +1,76 @@
-import dotenv from "dotenv";
+import { embedCache } from "./store.js";
 
-dotenv.config();
+const API = "https://generativelanguage.googleapis.com/v1beta/models";
+const KEY = process.env.GEMINI_API_KEY;
+const RULE = "Reply only in English. Keep answers clear and direct. Avoid LaTeX $ symbols.";
 
-const GEMINI_KEY = process.env.GEMINI_API_KEY;
-const GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models";
-
-// Text ko chote chunks mein todne ke liye
-export function chunkText(text, size = 1000, overlap = 200) {
-  const chunks = [];
-  let start = 0;
-
-  while (start < text.length) {
-    chunks.push(text.slice(start, start + size));
-    start += size - overlap;
-  }
-  return chunks;
-}
-
-// Cosine similarity score
-export function cosineSimilarity(a, b) {
-  let dot = 0, normA = 0, normB = 0;
-  for (let i = 0; i < a.length; i++) {
-    dot += a[i] * b[i];
-    normA += a[i] * a[i];
-    normB += b[i] * b[i];
-  }
-  return dot / (Math.sqrt(normA) * Math.sqrt(normB));
-}
-
-// Single question embedding
-export async function getEmbedding(text) {
-  const res = await fetch(`${GEMINI_URL}/gemini-embedding-001:embedContent?key=${GEMINI_KEY}`, {
+async function callApi(path, body) {
+  if (!KEY) throw new Error("GEMINI_API_KEY missing in .env");
+  const res = await fetch(`${API}/${path}?key=${KEY}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      model: "models/gemini-embedding-001",
-      content: { parts: [{ text }] },
-    }),
+    body: JSON.stringify(body)
   });
-
-  if (!res.ok) throw new Error("Embedding failed");
-  const data = await res.json();
-  return data.embedding.values;
+  if (!res.ok) throw new Error(`API error (${res.status}): ${await res.text()}`);
+  return res.json();
 }
 
-// PDF chunks batch embedding
-export async function getBatchEmbeddings(texts) {
-  const vectors = [];
+export async function embed(text) {
+  const k = text.toLowerCase().trim();
+  if (embedCache.has(k)) return embedCache.get(k);
 
-  for (let i = 0; i < texts.length; i += 50) {
-    const batch = texts.slice(i, i + 50);
-    const res = await fetch(`${GEMINI_URL}/gemini-embedding-001:batchEmbedContents?key=${GEMINI_KEY}`, {
+  const data = await callApi("gemini-embedding-001:embedContent", {
+    model: "models/gemini-embedding-001",
+    content: { parts: [{ text }] }
+  });
+  const vec = data.embedding.values;
+  if (embedCache.size >= 100) embedCache.delete(embedCache.keys().next().value);
+  embedCache.set(k, vec);
+  return vec;
+}
+
+export async function embedBatch(texts) {
+  const data = await callApi("gemini-embedding-001:batchEmbedContents", {
+    requests: texts.map((t) => ({
+      model: "models/gemini-embedding-001",
+      content: { parts: [{ text: t }] }
+    }))
+  });
+  return data.embeddings.map((e) => e.values);
+}
+
+export async function streamGemini(prompt, onToken) {
+  if (!KEY) throw new Error("GEMINI_API_KEY missing in .env");
+
+  for (const model of ["gemini-3.5-flash-lite", "gemini-2.5-flash"]) {
+    const res = await fetch(`${API}/${model}:streamGenerateContent?alt=sse&key=${KEY}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        requests: batch.map((text) => ({
-          model: "models/gemini-embedding-001",
-          content: { parts: [{ text }] },
-        })),
-      }),
+        systemInstruction: { parts: [{ text: RULE }] },
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: { temperature: 0.4, maxOutputTokens: 900 }
+      })
     });
+    if (!res.ok || !res.body) continue;
 
-    if (!res.ok) throw new Error("PDF embedding failed");
-    const data = await res.json();
-    vectors.push(...data.embeddings.map((item) => item.values));
+    const decoder = new TextDecoder();
+    let buf = "", got = false;
+    for await (const chunk of res.body) {
+      buf += decoder.decode(chunk, { stream: true });
+      const lines = buf.split(/\r?\n/);
+      buf = lines.pop() || "";
+      for (const line of lines) {
+        if (!line.startsWith("data:")) continue;
+        const raw = line.slice(5).trim();
+        if (!raw || raw === "[DONE]") continue;
+        try {
+          const text = JSON.parse(raw).candidates?.[0]?.content?.parts?.[0]?.text || "";
+          if (text) { got = true; onToken(text); }
+        } catch {}
+      }
+    }
+    if (got) return;
   }
-  return vectors;
-}
-
-// Fast single-call Gemini response
-export async function askGemini(prompt) {
-  const res = await fetch(`${GEMINI_URL}/gemini-3.5-flash-lite:generateContent?key=${GEMINI_KEY}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      contents: [{ parts: [{ text: prompt }] }],
-      generationConfig: { temperature: 0.4 },
-    }),
-  });
-
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Gemini API Error: ${errText}`);
-  }
-
-  const data = await res.json();
-  return data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || "";
-}
-
-// Live Web Search (Tavily)
-export async function searchWeb(query) {
-  const res = await fetch("https://api.tavily.com/search", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      api_key: process.env.TAVILY_API_KEY,
-      query,
-      max_results: 3,
-    }),
-  });
-
-  if (!res.ok) throw new Error("Web search failed");
-  const data = await res.json();
-  const results = data.results || [];
-
-  return {
-    text: results.map((r) => `${r.title}: ${r.content}`).join("\n\n"),
-    links: results.map((r) => ({ title: r.title, url: r.url })),
-  };
+  throw new Error("Could not get a reply from Gemini.");
 }
