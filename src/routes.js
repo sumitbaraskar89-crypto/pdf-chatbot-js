@@ -1,16 +1,30 @@
 import express from "express";
 import multer from "multer";
 import fs from "fs";
-import { createRequire } from "module";
+import * as pdfjsLib from "pdfjs-dist/legacy/build/pdf.mjs";
 import { streamGemini } from "./ai.js";
 import { searchWeb } from "./web.js";
 
-const pdfParse = createRequire(import.meta.url)("pdf-parse");
 const upload = multer({ dest: "uploads/" });
 const router = express.Router();
 
 const pdfs = new Map();
 const getId = (req) => req.headers["x-session-id"] || "default";
+
+async function extractTextFromPDF(buffer) {
+  const uint8Array = new Uint8Array(buffer);
+  const loadingTask = pdfjsLib.getDocument({ data: uint8Array });
+  const pdf = await loadingTask.promise;
+
+  let fullText = "";
+  for (let i = 1; i <= pdf.numPages; i++) {
+    const page = await pdf.getPage(i);
+    const content = await page.getTextContent();
+    fullText += content.items.map((item) => item.str).join(" ") + "\n";
+  }
+
+  return fullText.trim();
+}
 
 router.get("/health", (req, res) => {
   res.json({ status: "ok" });
@@ -25,13 +39,15 @@ router.post("/upload", upload.single("pdf"), async (req, res) => {
   const path = req.file?.path;
   try {
     if (!req.file) return res.status(400).json({ error: "No PDF uploaded." });
-    const { text } = await pdfParse(fs.readFileSync(path));
-    if (!text?.trim()) return res.status(400).json({ error: "No text in PDF." });
+
+    const text = await extractTextFromPDF(fs.readFileSync(path));
+    if (!text) return res.status(400).json({ error: "No text in PDF." });
 
     pdfs.set(getId(req), text.slice(0, 15000));
     res.json({ message: "PDF uploaded!" });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error("PDF Upload Error:", err.message);
+    res.status(500).json({ error: "Failed to read PDF: " + err.message });
   } finally {
     if (path && fs.existsSync(path)) fs.unlinkSync(path);
   }
